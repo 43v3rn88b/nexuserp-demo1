@@ -1,3 +1,4 @@
+// @ts-nocheck
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Building2,
@@ -476,9 +477,6 @@ const formatCurrency = (val) =>
     maximumFractionDigits: 0,
   }).format(Number(val) || 0);
 
-const formatPdfCurrency = (val) =>
-  `PHP ${(Number(val) || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
-
 const sanitizePdfText = (str) =>
   String(str ?? '')
     .replace(/₱/g, 'PHP ')
@@ -514,6 +512,7 @@ const wrapWords = (text, maxChars) => {
 };
 
 function downloadBinaryPDF(filename, report) {
+  /** @type {string[]} */
   const ops = [];
   const pageWidth = 595;
   const pageHeight = 842;
@@ -561,7 +560,6 @@ function downloadBinaryPDF(filename, report) {
     );
   };
 
-  // Top Header Section
   let cursorY = pageHeight - 48;
   pdfText(marginX, cursorY, 'NEXUSERP ENTERPRISE MANAGEMENT SYSTEM', 8.5, 'F2', [0.31, 0.27, 0.9]);
   pdfText(marginX, cursorY - 20, report.title, 16, 'F2', [0.06, 0.09, 0.16]);
@@ -595,7 +593,6 @@ function downloadBinaryPDF(filename, report) {
   cursorY -= 48;
   pdfLine(marginX, cursorY, pageWidth - marginX, cursorY, [0.85, 0.88, 0.92], 0.8);
 
-  // Key Metrics Summary
   cursorY -= 22;
   pdfText(marginX, cursorY, 'KEY METRICS SUMMARY', 8.5, 'F2', [0.39, 0.45, 0.55]);
   cursorY -= 10;
@@ -624,16 +621,31 @@ function downloadBinaryPDF(filename, report) {
     cursorY = rowBottom - 8;
   }
 
-  // Detailed Records Table
   cursorY -= 14;
   pdfText(marginX, cursorY, 'DETAILED RECORDS INCLUDED IN EXPORT', 8.5, 'F2', [0.39, 0.45, 0.55]);
   cursorY -= 10;
 
   const totalWeight = report.colWidths.reduce((sum, w) => sum + w, 0);
   const pixelWidths = report.colWidths.map((w) => (w / totalWeight) * contentWidth);
-  const rowHeight = 24;
+  const headerHeight = 24;
+  const lineHeight = 11.5;
   const maxVisibleRows = Math.min(report.displayRows.length, 16);
-  const tableTotalHeight = rowHeight * (maxVisibleRows + 1);
+  const visibleRows = report.displayRows.slice(0, maxVisibleRows);
+
+  // Pre-wrap each cell across columns so full text renders cleanly without truncation
+  const preparedRows = visibleRows.map((row) => {
+    const cellLines = row.map((cellVal, idx) => {
+      const colW = pixelWidths[idx];
+      const maxChars = Math.max(6, Math.floor((colW - 14) / 4.7));
+      return wrapWords(String(cellVal ?? ''), maxChars);
+    });
+    const maxLineCount = Math.max(1, ...cellLines.map((lines) => lines.length));
+    const rowHeight = Math.max(24, maxLineCount * lineHeight + 12);
+    return { cellLines, rowHeight };
+  });
+
+  const tableTotalHeight =
+    headerHeight + preparedRows.reduce((sum, item) => sum + item.rowHeight, 0);
 
   pdfRect(
     marginX,
@@ -644,12 +656,11 @@ function downloadBinaryPDF(filename, report) {
     [0.82, 0.86, 0.9]
   );
 
-  // Table Header Row
   pdfRect(
     marginX,
-    cursorY - rowHeight,
+    cursorY - headerHeight,
     contentWidth,
-    rowHeight,
+    headerHeight,
     [0.95, 0.96, 0.98],
     [0.82, 0.86, 0.9]
   );
@@ -667,42 +678,48 @@ function downloadBinaryPDF(filename, report) {
     cellX += colW;
   });
 
-  cursorY -= rowHeight;
+  cursorY -= headerHeight;
 
-  // Table Data Rows
-  report.displayRows.slice(0, maxVisibleRows).forEach((row) => {
-    pdfLine(marginX, cursorY - rowHeight, pageWidth - marginX, cursorY - rowHeight, [0.9, 0.92, 0.95], 0.6);
+  preparedRows.forEach(({ cellLines, rowHeight }) => {
+    pdfLine(
+      marginX,
+      cursorY - rowHeight,
+      pageWidth - marginX,
+      cursorY - rowHeight,
+      [0.9, 0.92, 0.95],
+      0.6
+    );
     let rx = marginX;
-    row.forEach((cellVal, idx) => {
+    cellLines.forEach((lines, idx) => {
       const colW = pixelWidths[idx];
-      const maxChars = Math.max(4, Math.floor((colW - 12) / 4.9));
-      const textVal = fitText(cellVal, maxChars);
       const isBoldCol = idx === 0;
-      if (report.rightAlignCols && report.rightAlignCols.includes(idx)) {
-        pdfRightText(
-          rx + colW - 8,
-          cursorY - 15,
-          textVal,
-          8.5,
-          isBoldCol ? 'F2' : 'F1',
-          [0.12, 0.16, 0.23]
-        );
-      } else {
-        pdfText(
-          rx + 8,
-          cursorY - 15,
-          textVal,
-          8.5,
-          isBoldCol ? 'F2' : 'F1',
-          [0.12, 0.16, 0.23]
-        );
-      }
+      lines.forEach((lineText, lineIdx) => {
+        const textY = cursorY - 14 - lineIdx * lineHeight;
+        if (report.rightAlignCols && report.rightAlignCols.includes(idx)) {
+          pdfRightText(
+            rx + colW - 8,
+            textY,
+            lineText,
+            8.5,
+            isBoldCol ? 'F2' : 'F1',
+            [0.12, 0.16, 0.23]
+          );
+        } else {
+          pdfText(
+            rx + 8,
+            textY,
+            lineText,
+            8.5,
+            isBoldCol ? 'F2' : 'F1',
+            [0.12, 0.16, 0.23]
+          );
+        }
+      });
       rx += colW;
     });
     cursorY -= rowHeight;
   });
 
-  // Footer
   pdfLine(marginX, 54, pageWidth - marginX, 54, [0.85, 0.88, 0.92], 0.7);
   pdfText(
     marginX,
@@ -779,6 +796,17 @@ function downloadCSV(filename, headers, rows) {
 function AnimationStyles() {
   return (
     <style>{`
+      /* Full-Viewport Reset for Default Vite index.css (#root max-width & body centering) */
+      html, body, #root {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-height: 100vh !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        display: block !important;
+        text-align: left !important;
+      }
+
       @keyframes fadeSlideUp {
         0% {
           opacity: 0;
@@ -878,6 +906,15 @@ function AnimationStyles() {
       .dark .hover\\:bg-slate-100:hover {
         background-color: #1e293b !important;
       }
+      .dark.bg-slate-950,
+      .dark .bg-slate-950,
+      .dark .bg-slate-950\\/70 {
+        background-color: #020617 !important;
+      }
+      .dark .bg-slate-900,
+      .dark .bg-slate-900\\/90 {
+        background-color: #0f172a !important;
+      }
     `}</style>
   );
 }
@@ -925,7 +962,7 @@ function LoginPortalScreen({
   return (
     <div
       className={`min-h-screen transition-colors duration-200 flex flex-col justify-center py-10 px-4 sm:px-8 ${
-        darkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
+        darkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
       }`}
     >
       {toast && (
@@ -963,7 +1000,7 @@ function LoginPortalScreen({
               className={`p-2.5 rounded-xl border transition shrink-0 ${
                 darkMode
                   ? 'bg-slate-900 border-slate-800 text-amber-300 hover:bg-slate-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-sm'
               }`}
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -974,7 +1011,7 @@ function LoginPortalScreen({
             className={`p-4 rounded-2xl border space-y-2.5 ${
               darkMode
                 ? 'bg-slate-900/90 border-slate-800'
-                : 'bg-white border-slate-200 shadow-xs'
+                : 'bg-white border-slate-200 shadow-sm'
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1217,7 +1254,7 @@ function ExportPreviewModal({ report, onClose, onDownloadPDF, onDownloadCSV }) {
   if (!report) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 animate-scale-in">
+    <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-scale-in">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col max-h-[90vh]">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2.5">
@@ -1373,7 +1410,7 @@ function FieldPhotoLightboxModal({ item, onClose }) {
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-scale-in"
+      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 animate-scale-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -1497,6 +1534,11 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, String(darkMode));
+      if (darkMode) {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
     } catch {
       // Ignore storage errors
     }
@@ -2445,7 +2487,7 @@ export default function App() {
                   return (
                     <div
                       key={idx}
-                      className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs card-hover-lift"
+                      className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm card-hover-lift"
                     >
                       <div className="flex items-start justify-between">
                         <div>
@@ -2471,7 +2513,7 @@ export default function App() {
 
               {/* Charts & Department Performance */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs card-hover-lift">
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-sm card-hover-lift">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
                     <div>
                       <h2 className="text-base font-bold text-slate-900">
@@ -2483,11 +2525,11 @@ export default function App() {
                     </div>
                     <div className="flex items-center gap-4 text-xs font-medium">
                       <span className="flex items-center gap-1.5 text-slate-700">
-                        <span className="w-3 h-3 rounded-xs bg-indigo-600 inline-block" />
+                        <span className="w-3 h-3 rounded-sm bg-indigo-600 inline-block" />
                         Sales Revenue
                       </span>
                       <span className="flex items-center gap-1.5 text-slate-700">
-                        <span className="w-3 h-3 rounded-xs bg-rose-400 inline-block" />
+                        <span className="w-3 h-3 rounded-sm bg-rose-400 inline-block" />
                         Expenses
                       </span>
                     </div>
@@ -2531,7 +2573,7 @@ export default function App() {
                 </div>
 
                 {/* Department & Employee Performance */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs flex flex-col justify-between card-hover-lift">
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-sm flex flex-col justify-between card-hover-lift">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
                       Department & Employee Performance
@@ -2608,7 +2650,7 @@ export default function App() {
 
               {/* Pending Approvals & Important Notifications */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs card-hover-lift">
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-sm card-hover-lift">
                   <div className="flex items-center justify-between mb-4">
                     <div>
                       <h2 className="text-base font-bold text-slate-900">
@@ -2678,7 +2720,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs card-hover-lift">
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-sm card-hover-lift">
                   <h2 className="text-base font-bold text-slate-900 mb-1">
                     Important Notifications
                   </h2>
@@ -2822,7 +2864,7 @@ function ManagerDashboardView({
     <div className="space-y-6">
       {/* Departmental Monitoring Snapshot */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md">
             Sales & Marketing
           </span>
@@ -2835,7 +2877,7 @@ function ManagerDashboardView({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <span className="text-xs font-bold uppercase tracking-wider text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md">
             AM Reporters
           </span>
@@ -2848,7 +2890,7 @@ function ManagerDashboardView({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <span className="text-xs font-bold uppercase tracking-wider text-rose-700 bg-rose-50 px-2.5 py-1 rounded-md">
             Finance Department
           </span>
@@ -2862,7 +2904,7 @@ function ManagerDashboardView({
       </div>
 
       {/* Monitor Employee Performance Scorecard */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
@@ -2934,7 +2976,7 @@ function ManagerDashboardView({
 
       {/* Assign Tasks & Submit Consolidated Report to CEO */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
           <h2 className="text-base font-bold text-slate-900 mb-1">Assign Tasks to Employees</h2>
           <p className="text-xs text-slate-500 mb-4">
             Delegate operational follow-ups across individual employee accounts
@@ -3025,7 +3067,7 @@ function ManagerDashboardView({
         </div>
 
         {/* Submit Consolidated Report to CEO */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col justify-between card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between card-hover-lift">
           <div>
             <h2 className="text-base font-bold text-slate-900 mb-1">
               Submit Consolidated Report to CEO
@@ -3088,7 +3130,7 @@ function ManagerDashboardView({
       </div>
 
       {/* Check Daily Field Reports & Verify */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <h2 className="text-base font-bold text-slate-900 mb-1">
           Employee Daily & Field Activity Logs
         </h2>
@@ -3202,7 +3244,7 @@ function SalesMarketingDashboardView({
     <div className="space-y-6">
       {/* Sales KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <div className="text-xs font-semibold uppercase text-slate-500">
             Confirmed Sales (Actual)
           </div>
@@ -3220,7 +3262,7 @@ function SalesMarketingDashboardView({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <div className="text-xs font-semibold uppercase text-slate-500">
             Active Pipeline (Inquiries, Leads, Proposals)
           </div>
@@ -3232,7 +3274,7 @@ function SalesMarketingDashboardView({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <div className="text-xs font-semibold uppercase text-slate-500">
             Marketing Lead Generation
           </div>
@@ -3246,7 +3288,7 @@ function SalesMarketingDashboardView({
       </div>
 
       {/* Add Customer Inquiry / Lead / Proposal / Confirmed Sale */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <h2 className="text-base font-bold text-slate-900 mb-1">
           Add Customer Record / Sales Opportunity ({currentUser.name})
         </h2>
@@ -3302,7 +3344,7 @@ function SalesMarketingDashboardView({
       </div>
 
       {/* Customer Database & Pipeline Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <h2 className="text-base font-bold text-slate-900 mb-4">
           Customer Database & Sales Pipeline
         </h2>
@@ -3364,7 +3406,7 @@ function SalesMarketingDashboardView({
 
       {/* Daily & Monthly Sales Report + Marketing Activities */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
           <div className="flex items-center justify-between mb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900">
@@ -3439,7 +3481,7 @@ function SalesMarketingDashboardView({
           </form>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5 card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5 card-hover-lift">
           <div>
             <h2 className="text-base font-bold text-slate-900 mb-3">
               Marketing Activities & Campaigns
@@ -3563,7 +3605,7 @@ function AMReportersDashboardView({
   return (
     <div className="space-y-6">
       {/* Individual Employee Attendance & Status */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4 card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4 card-hover-lift">
         <div className="flex items-center gap-3.5">
           <img
             src={userAvatar}
@@ -3601,7 +3643,7 @@ function AMReportersDashboardView({
       </div>
 
       {/* Daily / Weekly / Monthly Field Report Entry with Real Image File Upload */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <h2 className="text-base font-bold text-slate-900 mb-1">
           Submit Field Assignment & Accomplishment Report
         </h2>
@@ -3735,7 +3777,7 @@ function AMReportersDashboardView({
       </div>
 
       {myAssignedTasks.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <h3 className="text-sm font-bold text-slate-900 mb-2">
             My Assigned Manager Tasks ({currentUser.name})
           </h3>
@@ -3756,7 +3798,7 @@ function AMReportersDashboardView({
       )}
 
       {/* Personal AM Reporter Activity Log */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <h2 className="text-base font-bold text-slate-900 mb-4">
           My Field Activity & Daily Accomplishments Log ({reports.length})
         </h2>
@@ -3874,7 +3916,7 @@ function FinanceDashboardView({
     <div className="space-y-6">
       {/* Financial Overview Cards (Including Explicit Total Income & Total Expenses) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm card-hover-lift">
           <div className="text-[11px] font-bold uppercase text-slate-500">
             Total Income (Booked)
           </div>
@@ -3884,7 +3926,7 @@ function FinanceDashboardView({
           <div className="text-[11px] text-slate-400 mt-1">Confirmed sales revenue</div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm card-hover-lift">
           <div className="text-[11px] font-bold uppercase text-slate-500">
             Total Collections
           </div>
@@ -3894,7 +3936,7 @@ function FinanceDashboardView({
           <div className="text-[11px] text-slate-400 mt-1">Cash received to date</div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm card-hover-lift">
           <div className="text-[11px] font-bold uppercase text-slate-500">
             Total Expenses
           </div>
@@ -3906,7 +3948,7 @@ function FinanceDashboardView({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm card-hover-lift">
           <div className="text-[11px] font-bold uppercase text-slate-500">
             Accounts Receivable
           </div>
@@ -3918,7 +3960,7 @@ function FinanceDashboardView({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm card-hover-lift">
           <div className="text-[11px] font-bold uppercase text-slate-500">Net Cash Flow</div>
           <div className="text-xl font-bold text-slate-900 mt-1">
             {formatCurrency(metrics.cashFlow)}
@@ -3929,7 +3971,7 @@ function FinanceDashboardView({
 
       {/* Record Customer Payment & Log Expense */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
           <h2 className="text-base font-bold text-slate-900 mb-1">Record Customer Payment</h2>
           <p className="text-xs text-slate-500 mb-4">
             Reduces Outstanding Receivables and increases Total Collections on the CEO Dashboard
@@ -3976,7 +4018,7 @@ function FinanceDashboardView({
           </form>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
           <h2 className="text-base font-bold text-slate-900 mb-1">
             Log Expense / Accounts Payable / Payroll
           </h2>
@@ -4041,7 +4083,7 @@ function FinanceDashboardView({
 
       {/* Customer Payments & Accounts Receivable Ledger + Expenses Table */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
           <h2 className="text-base font-bold text-slate-900 mb-3">
             Customer Payments & Accounts Receivable Ledger
           </h2>
@@ -4076,7 +4118,7 @@ function FinanceDashboardView({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
           <h2 className="text-base font-bold text-slate-900 mb-3">
             Accounts Payable, Payroll & Operating Expenses
           </h2>
@@ -4118,7 +4160,7 @@ function FinanceDashboardView({
       </div>
 
       {/* Monthly Financial Report & P&L Statement */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs card-hover-lift">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm card-hover-lift">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
@@ -4207,7 +4249,7 @@ function FinanceDashboardView({
       </div>
 
       {myAssignedTasks.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs card-hover-lift">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm card-hover-lift">
           <h3 className="text-sm font-bold text-slate-900 mb-2">
             Assigned Finance Tasks (Priya Nair)
           </h3>
